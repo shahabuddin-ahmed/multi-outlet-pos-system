@@ -1,4 +1,4 @@
-import { OutletInterface } from "../../model/outlet";
+import { OutletRecord } from "../../repo/outlet";
 
 // What the client sees. Fields are listed one by one, so a new column is never shown by accident.
 export interface OutletDto {
@@ -11,7 +11,7 @@ export interface OutletDto {
     createdAt: Date;
 }
 
-export const toOutletDto = (outlet: OutletInterface): OutletDto => ({
+export const toOutletDto = (outlet: OutletRecord): OutletDto => ({
     id: outlet.publicId,
     code: outlet.code,
     name: outlet.name,

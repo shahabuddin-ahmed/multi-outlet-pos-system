@@ -3,36 +3,39 @@ import MenuItem, { MenuItemInterface } from "../model/menu-item";
 import { ListQuery, Rows } from "../service/page";
 import { containsPattern } from "../utils/utility";
 
-export type NewMenuItem = Pick<MenuItemInterface, "sku" | "name" | "basePriceCents" | "isActive">;
+// A saved row: the database has filled every field
+export type MenuItemRecord = Required<MenuItemInterface>;
+
+export type NewMenuItem = Pick<MenuItemRecord, "sku" | "name" | "basePriceCents" | "isActive">;
 // The SKU is not here: it identifies the item on receipts, so it never changes
-export type MenuItemChanges = Partial<Pick<MenuItemInterface, "name" | "basePriceCents" | "isActive">>;
+export type MenuItemChanges = Partial<Pick<MenuItemRecord, "name" | "basePriceCents" | "isActive">>;
 
 export interface MenuItemRepoInterface {
-    create(item: NewMenuItem): Promise<MenuItemInterface>;
-    findByPublicId(publicId: string): Promise<MenuItemInterface | null>;
-    findBySku(sku: string): Promise<MenuItemInterface | null>;
-    list(query: ListQuery): Promise<Rows<MenuItemInterface>>;
-    update(publicId: string, changes: MenuItemChanges): Promise<MenuItemInterface | null>;
+    create(item: NewMenuItem): Promise<MenuItemRecord>;
+    findByPublicId(publicId: string): Promise<MenuItemRecord | null>;
+    findBySku(sku: string): Promise<MenuItemRecord | null>;
+    list(query: ListQuery): Promise<Rows<MenuItemRecord>>;
+    update(publicId: string, changes: MenuItemChanges): Promise<MenuItemRecord | null>;
 }
 
 export class MenuItemRepo implements MenuItemRepoInterface {
-    public async create(item: NewMenuItem): Promise<MenuItemInterface> {
+    public async create(item: NewMenuItem): Promise<MenuItemRecord> {
         const created = await MenuItem.create(item);
-        return created.get({ plain: true });
+        return created.get({ plain: true }) as MenuItemRecord;
     }
 
-    public async findByPublicId(publicId: string): Promise<MenuItemInterface | null> {
+    public async findByPublicId(publicId: string): Promise<MenuItemRecord | null> {
         const item = await MenuItem.findOne({ where: { publicId } });
-        return item ? item.get({ plain: true }) : null;
+        return item ? (item.get({ plain: true }) as MenuItemRecord) : null;
     }
 
     // Ignores upper and lower case, like the unique index on lower(sku)
-    public async findBySku(sku: string): Promise<MenuItemInterface | null> {
+    public async findBySku(sku: string): Promise<MenuItemRecord | null> {
         const item = await MenuItem.findOne({ where: sqlWhere(fn("lower", col("sku")), sku.toLowerCase()) });
-        return item ? item.get({ plain: true }) : null;
+        return item ? (item.get({ plain: true }) as MenuItemRecord) : null;
     }
 
-    public async list({ search, offset, limit }: ListQuery): Promise<Rows<MenuItemInterface>> {
+    public async list({ search, offset, limit }: ListQuery): Promise<Rows<MenuItemRecord>> {
         const where: WhereOptions<MenuItemInterface> = search
             ? {
                   [Op.or]: [
@@ -51,16 +54,16 @@ export class MenuItemRepo implements MenuItemRepoInterface {
                 ["id", "ASC"],
             ],
         });
-        return { rows: rows.map((item) => item.get({ plain: true })), total: count };
+        return { rows: rows.map((item) => item.get({ plain: true }) as MenuItemRecord), total: count };
     }
 
-    public async update(publicId: string, changes: MenuItemChanges): Promise<MenuItemInterface | null> {
+    public async update(publicId: string, changes: MenuItemChanges): Promise<MenuItemRecord | null> {
         const item = await MenuItem.findOne({ where: { publicId } });
         if (!item) {
             return null;
         }
         const updated = await item.update(changes);
-        return updated.get({ plain: true });
+        return updated.get({ plain: true }) as MenuItemRecord;
     }
 }
 

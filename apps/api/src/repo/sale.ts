@@ -1,19 +1,17 @@
-import { QueryTypes, Transaction } from "sequelize";
+import { col, fn, literal, Op, Transaction, WhereOptions } from "sequelize";
 import { OrderType, PaymentMethod } from "../constant/sale";
-import newSequelize from "../infra/sequelize";
+import "../model/association";
+import type { SaleItemRow, SaleRow } from "../model/association";
+import MenuItem from "../model/menu-item";
+import Outlet from "../model/outlet";
+import OutletReceiptCounter from "../model/outlet-receipt-counter";
+import Sale, { SaleInterface } from "../model/sale";
+import SaleItem from "../model/sale-item";
 import { ListQuery, Rows } from "../service/page";
-import { onOrAfterDay, onOrBeforeDay } from "./day-range";
+import { ReceiptSnapshot } from "../service/receipt-snapshot";
+import { dayRangeWhere } from "./day-range";
 
-// What a receipt prints besides the sale itself, saved with the sale
-export interface ReceiptSnapshot {
-    companyName: string;
-    companyTaxNo: string;
-    footer: string;
-    currency: string;
-    timezone: string;
-    cashierName: string;
-    outlet: { code: string; name: string; address: string | null; phone: string | null };
-}
+export type { ReceiptSnapshot };
 
 export interface SaleItemRecord {
     // The menu item's public id
@@ -99,44 +97,77 @@ export interface SaleRepoInterface {
 // PostgreSQL returns BIGINT as text. The amounts here stay far below the largest exact JavaScript number.
 const toNumber = (value: string | number): number => Number(value);
 
-// Fixed SQL for each filter; the values only go through replacements
-const FILTER_SQL: Record<Exclude<keyof SaleFilter, "timezone">, string> = {
-    outletId: "s.outlet_id = :outletId",
-    visibleOutletId: "s.outlet_id = :visibleOutletId",
-    visibleUserId: "s.user_id = :visibleUserId",
-    receiptNo: "s.receipt_no = :receiptNo",
-    outletCode: "o.code = :outletCode",
-    from: onOrAfterDay("s.created_at"),
-    to: onOrBeforeDay("s.created_at"),
+// Every condition that was given
+const whereOf = (filter: SaleFilter): WhereOptions<SaleInterface> => {
+    const { outletId, visibleOutletId, visibleUserId, receiptNo } = filter;
+    const days = dayRangeWhere(filter);
+    const conditions: WhereOptions<SaleInterface>[] = [
+        // Both outlet conditions may be set, and a sale must meet each
+        ...(outletId !== undefined ? [{ outletId }] : []),
+        ...(visibleOutletId !== undefined ? [{ outletId: visibleOutletId }] : []),
+        ...(visibleUserId !== undefined ? [{ userId: visibleUserId }] : []),
+        ...(receiptNo !== undefined ? [{ receiptNo }] : []),
+        ...(days ? [{ createdAt: days }] : []),
+    ];
+    return conditions.length > 0 ? { [Op.and]: conditions } : {};
 };
 
+// The number of items in each of these sales
+const itemCountsOf = async (saleIds: number[]): Promise<Map<number, number>> => {
+    if (saleIds.length === 0) {
+        return new Map();
+    }
+    const sums = (await SaleItem.findAll({
+        attributes: ["saleId", [fn("SUM", col("quantity")), "itemCount"]],
+        where: { saleId: saleIds },
+        group: ["sale_id"],
+        raw: true,
+    })) as unknown as { saleId: number; itemCount: string }[];
+    return new Map(sums.map(({ saleId, itemCount }) => [saleId, toNumber(itemCount)]));
+};
+
+const toSaleRecord = (sale: Sale, lines: SaleItemRow[]): SaleRecord => ({
+    id: sale.id!,
+    publicId: sale.publicId,
+    outletId: sale.outletId,
+    userId: sale.userId,
+    receiptNo: sale.receiptNo,
+    orderType: sale.orderType,
+    tableLabel: sale.tableLabel,
+    subtotalCents: toNumber(sale.subtotalCents),
+    vatBps: sale.vatBps,
+    vatCents: toNumber(sale.vatCents),
+    totalCents: toNumber(sale.totalCents),
+    paymentMethod: sale.paymentMethod,
+    tenderedCents: sale.tenderedCents === null ? null : toNumber(sale.tenderedCents),
+    paymentReference: sale.paymentReference,
+    snapshot: sale.receiptSnapshot,
+    createdAt: sale.createdAt!,
+    items: lines.map((line) => ({
+        menuItemId: line.menuItem.publicId,
+        name: line.itemName,
+        sku: line.sku,
+        quantity: line.quantity,
+        unitPriceCents: line.unitPriceCents,
+        lineTotalCents: toNumber(line.lineTotalCents),
+    })),
+});
+
 export class SaleRepo implements SaleRepoInterface {
-    // Locks the outlet's counter until the transaction ends, so numbers have no gaps and no repeats:
-    // a sale that fails gives its number back by rolling back.
+    // The update locks the outlet's counter until the transaction ends, so numbers have no gaps and no
+    // repeats: a sale that fails gives its number back by rolling back. The read after it sees that number.
     public async nextReceiptNumber(outletId: number, transaction: Transaction): Promise<number> {
-        const rows = await newSequelize().query<{ receiptNo: number }>(
-            `UPDATE outlet_receipt_counters SET last_number = last_number + 1, updated_at = now()
-             WHERE outlet_id = :outletId
-             RETURNING last_number AS "receiptNo"`,
-            { replacements: { outletId }, type: QueryTypes.SELECT, transaction }
+        await OutletReceiptCounter.update(
+            { lastNumber: literal("last_number + 1"), updatedAt: literal("now()") },
+            { where: { outletId }, transaction }
         );
-        return rows[0].receiptNo;
+        const counter = await OutletReceiptCounter.findOne({ where: { outletId }, transaction });
+        return counter!.lastNumber;
     }
 
-    public async create(sale: NewSale, transaction: Transaction): Promise<number> {
-        const rows = await newSequelize().query<{ id: number }>(
-            `INSERT INTO sales (outlet_id, user_id, receipt_no, order_type, table_label, subtotal_cents, vat_bps,
-                 vat_cents, total_cents, payment_method, tendered_cents, payment_reference, receipt_snapshot)
-             VALUES (:outletId, :userId, :receiptNo, :orderType, :tableLabel, :subtotalCents, :vatBps,
-                 :vatCents, :totalCents, :paymentMethod, :tenderedCents, :paymentReference, :snapshot)
-             RETURNING id`,
-            {
-                replacements: { ...sale, snapshot: JSON.stringify(sale.snapshot) },
-                type: QueryTypes.SELECT,
-                transaction,
-            }
-        );
-        return rows[0].id;
+    public async create({ snapshot, ...sale }: NewSale, transaction: Transaction): Promise<number> {
+        const created = await Sale.create({ ...sale, receiptSnapshot: snapshot }, { transaction });
+        return created.id!;
     }
 
     public async addItems(
@@ -145,123 +176,83 @@ export class SaleRepo implements SaleRepoInterface {
         items: NewSaleItem[],
         transaction: Transaction
     ): Promise<void> {
-        await newSequelize()
-            .getQueryInterface()
-            .bulkInsert(
-                "sale_items",
-                items.map((item) => ({
-                    sale_id: saleId,
-                    outlet_id: outletId,
-                    menu_item_id: item.menuItemId,
-                    item_name: item.name,
-                    sku: item.sku,
-                    quantity: item.quantity,
-                    unit_price_cents: item.unitPriceCents,
-                    line_total_cents: item.lineTotalCents,
-                })),
-                { transaction }
-            );
+        await SaleItem.bulkCreate(
+            items.map(({ menuItemId, name, sku, quantity, unitPriceCents, lineTotalCents }) => ({
+                saleId,
+                outletId,
+                menuItemId,
+                itemName: name,
+                sku,
+                quantity,
+                unitPriceCents,
+                lineTotalCents,
+            })),
+            { transaction }
+        );
     }
 
     public async findById(id: number, transaction?: Transaction): Promise<SaleRecord | null> {
-        return this.findWhere("s.id = :value", id, transaction);
+        return this.findWhere({ id }, transaction);
     }
 
     public async findByPublicId(publicId: string): Promise<SaleRecord | null> {
-        return this.findWhere("s.public_id = :value", publicId);
+        return this.findWhere({ publicId });
     }
 
     public async list(filter: SaleFilter, { offset, limit }: ListQuery): Promise<Rows<SaleSummaryRecord>> {
-        const used = (Object.keys(FILTER_SQL) as (keyof typeof FILTER_SQL)[]).filter(
-            (key) => filter[key] !== undefined
-        );
-        const where = used.map((key) => FILTER_SQL[key]).join(" AND ") || "TRUE";
-        const from = "FROM sales s JOIN outlets o ON o.id = s.outlet_id";
-        const replacements = { ...filter, offset, limit };
-
-        const [rows, counted] = await Promise.all([
-            newSequelize().query<SaleSummaryRecord>(
-                `SELECT s.public_id AS "publicId",
-                        o.public_id AS "outletPublicId",
-                        s.receipt_no AS "receiptNo",
-                        s.order_type AS "orderType",
-                        s.table_label AS "tableLabel",
-                        s.payment_method AS "paymentMethod",
-                        s.total_cents AS "totalCents",
-                        (SELECT CAST(SUM(quantity) AS INTEGER) FROM sale_items i WHERE i.sale_id = s.id)
-                            AS "itemCount",
-                        s.receipt_snapshot AS "snapshot",
-                        s.created_at AS "createdAt"
-                 ${from} WHERE ${where}
-                 ORDER BY s.created_at DESC, s.id DESC
-                 LIMIT :limit OFFSET :offset`,
-                { replacements, type: QueryTypes.SELECT }
-            ),
-            newSequelize().query<{ total: number }>(
-                `SELECT CAST(COUNT(*) AS INTEGER) AS total ${from} WHERE ${where}`,
-                { replacements, type: QueryTypes.SELECT }
-            ),
-        ]);
+        const { outletCode } = filter;
+        const { rows, count } = await Sale.findAndCountAll({
+            where: whereOf(filter),
+            include: [
+                {
+                    model: Outlet,
+                    as: "outlet",
+                    required: true,
+                    attributes: ["publicId"],
+                    where: outletCode !== undefined ? { code: outletCode } : {},
+                },
+            ],
+            order: [
+                [col("sales.created_at"), "DESC"],
+                ["id", "DESC"],
+            ],
+            offset,
+            limit,
+        });
+        const sales = rows as SaleRow[];
+        const itemCounts = await itemCountsOf(sales.map((sale) => sale.id!));
 
         return {
-            rows: rows.map((row) => ({ ...row, totalCents: toNumber(row.totalCents) })),
-            total: counted[0].total,
+            rows: sales.map((sale) => ({
+                publicId: sale.publicId,
+                outletPublicId: sale.outlet.publicId,
+                receiptNo: sale.receiptNo,
+                orderType: sale.orderType,
+                tableLabel: sale.tableLabel,
+                paymentMethod: sale.paymentMethod,
+                totalCents: toNumber(sale.totalCents),
+                itemCount: itemCounts.get(sale.id!) ?? 0,
+                snapshot: sale.receiptSnapshot,
+                createdAt: sale.createdAt!,
+            })),
+            total: count,
         };
     }
 
-    // The condition is fixed text from this file; the value only goes through replacements
-    private async findWhere(
-        condition: string,
-        value: number | string,
-        transaction?: Transaction
-    ): Promise<SaleRecord | null> {
-        const sales = await newSequelize().query<Omit<SaleRecord, "items">>(
-            `SELECT s.id AS "id",
-                    s.public_id AS "publicId",
-                    s.outlet_id AS "outletId",
-                    s.user_id AS "userId",
-                    s.receipt_no AS "receiptNo",
-                    s.order_type AS "orderType",
-                    s.table_label AS "tableLabel",
-                    s.subtotal_cents AS "subtotalCents",
-                    s.vat_bps AS "vatBps",
-                    s.vat_cents AS "vatCents",
-                    s.total_cents AS "totalCents",
-                    s.payment_method AS "paymentMethod",
-                    s.tendered_cents AS "tenderedCents",
-                    s.payment_reference AS "paymentReference",
-                    s.receipt_snapshot AS "snapshot",
-                    s.created_at AS "createdAt"
-             FROM sales s WHERE ${condition}`,
-            { replacements: { value }, type: QueryTypes.SELECT, transaction }
-        );
-        const sale = sales[0];
+    private async findWhere(where: WhereOptions<SaleInterface>, transaction?: Transaction): Promise<SaleRecord | null> {
+        const sale = await Sale.findOne({ where, transaction });
         if (!sale) {
             return null;
         }
 
         // Lines in the order they were saved, which is the order the cashier added them
-        const items = await newSequelize().query<SaleItemRecord>(
-            `SELECT m.public_id AS "menuItemId",
-                    i.item_name AS "name",
-                    i.sku AS "sku",
-                    i.quantity AS "quantity",
-                    i.unit_price_cents AS "unitPriceCents",
-                    i.line_total_cents AS "lineTotalCents"
-             FROM sale_items i JOIN menu_items m ON m.id = i.menu_item_id
-             WHERE i.sale_id = :saleId
-             ORDER BY i.id`,
-            { replacements: { saleId: sale.id }, type: QueryTypes.SELECT, transaction }
-        );
-
-        return {
-            ...sale,
-            subtotalCents: toNumber(sale.subtotalCents),
-            vatCents: toNumber(sale.vatCents),
-            totalCents: toNumber(sale.totalCents),
-            tenderedCents: sale.tenderedCents === null ? null : toNumber(sale.tenderedCents),
-            items: items.map((item) => ({ ...item, lineTotalCents: toNumber(item.lineTotalCents) })),
-        };
+        const lines = await SaleItem.findAll({
+            where: { saleId: sale.id! },
+            include: [{ model: MenuItem, as: "menuItem", required: true, attributes: ["publicId"] }],
+            order: [["id", "ASC"]],
+            transaction,
+        });
+        return toSaleRecord(sale, lines as SaleItemRow[]);
     }
 }
 

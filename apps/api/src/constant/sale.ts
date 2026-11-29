@@ -17,7 +17,12 @@ export const SALE_LIMITS = {
     QUANTITY_MAX: 1000,
     TABLE_MAX: 20,
     REFERENCE_MAX: 40,
+    ORDER_TYPE_MAX: 10,
+    PAYMENT_METHOD_MAX: 14,
 } as const;
+
+// A SHA-256 hash of the request, written as hexadecimal
+export const REQUEST_HASH_LENGTH = 64;
 
 // VAT is stored in basis points: 10,000 is 100%
 export const BASIS_POINTS = 10_000;
