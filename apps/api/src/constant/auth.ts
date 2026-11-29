@@ -9,6 +9,8 @@ export const USER_LIMITS = {
     NAME_MAX: 100,
     PASSWORD_MIN: 8,
     PASSWORD_MAX: 128,
+    PASSWORD_HASH_MAX: 200,
+    ROLE_MAX: 14,
 } as const;
 
 // scrypt work factors: one of the OWASP recommended sets (32 MiB of memory, 3 passes)
@@ -25,7 +27,7 @@ export const GENERATED_PASSWORD_BYTES = 12;
 
 export const AUTH_DEFAULTS = {
     TOKEN_LIFETIME: "8h",
-    LOGIN_RATE_LIMIT_PER_MINUTE: 10,
+    LOGIN_RATE_LIMIT_PER_MINUTE: 100,
 } as const;
 
 export const TOKEN_ALGORITHM = "HS256";

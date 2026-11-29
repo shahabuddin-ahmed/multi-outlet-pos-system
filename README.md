@@ -59,11 +59,11 @@ Money is stored as whole paisa, VAT is added on the subtotal, and report days fo
 
 ## Tech stack
 
-| Part     | Used                                                                                  |
-| -------- | ------------------------------------------------------------------------------------- |
-| API      | Node.js 24, Express 4, TypeScript, PostgreSQL 16, Sequelize 6 with raw SQL, Joi, JWT  |
-| Web      | React 19 with Next.js 16 (screens only, all rules live in the API), Tailwind 4, Redux |
-| Delivery | Docker, Docker Compose, GitHub Actions                                                |
+| Part     | Used                                                                                            |
+| -------- | ----------------------------------------------------------------------------------------------- |
+| API      | Node.js 24, Express 4, TypeScript, PostgreSQL 16, Sequelize 6 (plain SQL for reports), Joi, JWT |
+| Web      | React 19 with Next.js 16 (screens only, all rules live in the API), Tailwind 4, Redux           |
+| Delivery | Docker, Docker Compose, GitHub Actions                                                          |
 
 ```text
 apps/api   Express API          (routes, controllers, services, repositories)
@@ -197,7 +197,7 @@ All settings are environment variables, checked when the API starts. Examples:
 | `WEB_ORIGIN`                  | local web addresses               | Web addresses allowed to call the API (comma-separated)    |
 | `TRUST_PROXY`                 | `0`                               | Number of proxies in front of the API                      |
 | `RATE_LIMIT_PER_MINUTE`       | `600`                             | Requests per IP address                                    |
-| `LOGIN_RATE_LIMIT_PER_MINUTE` | `10`                              | Login attempts per IP address                              |
+| `LOGIN_RATE_LIMIT_PER_MINUTE` | `100`                             | Login attempts per IP address                              |
 | `JWT_SECRET`                  | none, required                    | At least 32 characters. Production refuses the example one |
 | `JWT_EXPIRES_IN`              | `8h`                              | How long a login lasts                                     |
 | `BUSINESS_TIMEZONE`           | `Asia/Dhaka`                      | Report days and receipt times                              |

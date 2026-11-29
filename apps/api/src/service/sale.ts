@@ -1,8 +1,8 @@
+import { OutletRecord } from "../repo/outlet";
 import { Transaction } from "sequelize";
 import { BusinessConfig } from "../config/config";
 import { ERROR_CODES } from "../constant/error";
 import { OrderType, PaymentMethod, SALE_LIMITS } from "../constant/sale";
-import { OutletInterface } from "../model/outlet";
 import { AssignmentRepoInterface } from "../repo/assignment";
 import { InventoryRepoInterface } from "../repo/inventory";
 import { NewSaleItem, SaleRecord, SaleRepoInterface, SaleSummaryRecord } from "../repo/sale";
@@ -171,7 +171,7 @@ export class SaleService implements SaleServiceInterface {
     }
 
     private async checkout(
-        outlet: OutletInterface,
+        outlet: OutletRecord,
         order: SaleInput,
         cashier: AuthUser,
         transaction: Transaction
