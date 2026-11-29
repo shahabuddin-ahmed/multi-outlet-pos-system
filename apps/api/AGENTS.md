@@ -45,8 +45,14 @@ Requests go **router → controller → service → repo → model**. Keep each 
 -   **Never edit a migration that has already run.** Add a new file named `YYYYMMDDHHMMSS-what-it-does.ts` with both
     `up` and `down`.
 -   Columns are `snake_case` in the database; models use `underscored: true`, so code uses camelCase.
--   Simple one-table records use a model. Joins and writes that must be safe under concurrency use SQL in the
-    repository, with every value passed through `replacements`.
+-   Every table has one model file in `src/model`, in this order: `XInterface`, `class X`, `X.init`, `export default`.
+    `modelName` is the table name. Relations go only in `model/association.ts`; a repository that uses `include`
+    imports that file.
+-   Repositories use the models. Plain SQL is only for the reports (`repo/report.ts`), with every value passed
+    through `replacements`.
+-   Tables whose times the database writes use `timestamps: false`; set `updatedAt: literal("now()")` on an update.
+-   A write that must happen once uses `create` with `ignoreDuplicates` inside `insertUnlessTaken`.
+-   Stock has two keys: a query that includes `assignment` starts at `Inventory` and uses `assignmentOfStock()`.
 -   Stock changes only through `InventoryRepo.changeQuantity` (one conditional `UPDATE`), with its
     `stock_movements` row written in the same transaction.
 -   Inside a transaction every query takes that transaction; a second pool connection can leave a busy pool stuck.

@@ -1,4 +1,4 @@
-import { MenuItemInterface } from "../../model/menu-item";
+import { MenuItemRecord } from "../../repo/menu-item";
 
 export interface MenuItemDto {
     id: string;
@@ -9,7 +9,7 @@ export interface MenuItemDto {
     createdAt: Date;
 }
 
-export const toMenuItemDto = (item: MenuItemInterface): MenuItemDto => ({
+export const toMenuItemDto = (item: MenuItemRecord): MenuItemDto => ({
     id: item.publicId,
     sku: item.sku,
     name: item.name,

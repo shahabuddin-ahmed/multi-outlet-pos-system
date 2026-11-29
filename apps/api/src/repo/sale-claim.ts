@@ -1,5 +1,6 @@
-import { QueryTypes, Transaction } from "sequelize";
-import newSequelize from "../infra/sequelize";
+import { Transaction } from "sequelize";
+import SaleClaim from "../model/sale-claim";
+import { insertUnlessTaken } from "./insert";
 
 export interface ClaimKey {
     outletId: number;
@@ -20,38 +21,26 @@ export interface SaleClaimRepoInterface {
 
 export class SaleClaimRepo implements SaleClaimRepoInterface {
     // True when this request owns the key. While another request holds the same key and has not finished,
-    // this statement waits: it then gets nothing if that one committed, or the key if it rolled back.
+    // this insert waits: it then gets nothing if that one committed, or the key if it rolled back.
     public async claim(
         key: ClaimKey,
         { requestHash, userId }: Omit<Claim, "saleId">,
         transaction: Transaction
     ): Promise<boolean> {
-        const inserted = await newSequelize().query(
-            `INSERT INTO sale_idempotency (outlet_id, idempotency_key, request_hash, user_id)
-             VALUES (:outletId, :idempotencyKey, :requestHash, :userId)
-             ON CONFLICT (outlet_id, idempotency_key) DO NOTHING
-             RETURNING outlet_id`,
-            { replacements: { ...key, requestHash, userId }, type: QueryTypes.SELECT, transaction }
+        const claimed = await insertUnlessTaken(() =>
+            SaleClaim.create({ ...key, requestHash, userId }, { transaction, ignoreDuplicates: true })
         );
-        return inserted.length > 0;
+        return claimed !== null;
     }
 
     public async find(key: ClaimKey, transaction: Transaction): Promise<Claim | null> {
-        const rows = await newSequelize().query<Claim>(
-            `SELECT request_hash AS "requestHash", user_id AS "userId", sale_id AS "saleId"
-             FROM sale_idempotency
-             WHERE outlet_id = :outletId AND idempotency_key = :idempotencyKey`,
-            { replacements: { ...key }, type: QueryTypes.SELECT, transaction }
-        );
-        return rows[0] ?? null;
+        const claim = await SaleClaim.findOne({ where: { ...key }, transaction });
+        // A committed claim always has its sale
+        return claim ? { requestHash: claim.requestHash, userId: claim.userId, saleId: claim.saleId! } : null;
     }
 
     public async attachSale(key: ClaimKey, saleId: number, transaction: Transaction): Promise<void> {
-        await newSequelize().query(
-            `UPDATE sale_idempotency SET sale_id = :saleId
-             WHERE outlet_id = :outletId AND idempotency_key = :idempotencyKey`,
-            { replacements: { ...key, saleId }, transaction }
-        );
+        await SaleClaim.update({ saleId }, { where: { ...key }, transaction });
     }
 }
 

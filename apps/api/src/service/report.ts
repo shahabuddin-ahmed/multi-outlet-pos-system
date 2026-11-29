@@ -1,6 +1,6 @@
+import { OutletRecord } from "../repo/outlet";
 import { BusinessConfig } from "../config/config";
 import { TOP_ITEMS_PER_OUTLET } from "../constant/report";
-import { OutletInterface } from "../model/outlet";
 import { OutletRevenueRecord, ReportPeriod, ReportRepoInterface, SalesTotals, TopItemRecord } from "../repo/report";
 import { OutletServiceInterface } from "./outlet";
 import { ListQuery, Page, toPage } from "./page";
@@ -14,7 +14,7 @@ export interface RevenueReport {
 }
 
 export interface OutletTopItems {
-    outlet: OutletInterface;
+    outlet: OutletRecord;
     items: TopItemRecord[];
 }
 
