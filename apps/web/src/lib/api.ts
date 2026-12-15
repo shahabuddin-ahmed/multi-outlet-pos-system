@@ -35,6 +35,8 @@ const REQUEST_FAILED = 'REQUEST_FAILED';
 const UNAUTHORIZED = 401;
 // A request without an answer by then counts as unanswered, so nobody waits for ever
 const REQUEST_TIMEOUT_MS = 20_000;
+// The hosted demo API can take about a minute to start after it has been idle.
+const LOGIN_TIMEOUT_MS = 90_000;
 const IDEMPOTENCY_HEADER = 'Idempotency-Key';
 
 export class ApiError extends Error {
@@ -93,7 +95,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers,
     cache: 'no-store',
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+    signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS)
   });
   const payload: ApiEnvelope<T> | null = await response.json().catch(() => null);
 
@@ -121,19 +123,24 @@ function queryOf(values: object): string {
   return query ? `?${query}` : '';
 }
 
-const send = <T>(method: 'POST' | 'PUT' | 'PATCH', path: string, body: object, headers?: HeadersInit) =>
-  request<T>(path, { method, headers, body: JSON.stringify(body) });
+const send = <T>(
+  method: 'POST' | 'PUT' | 'PATCH',
+  path: string,
+  body: object,
+  options?: Pick<RequestInit, 'headers' | 'signal'>
+) => request<T>(path, { ...options, method, body: JSON.stringify(body) });
 
 // A write that happens once however often it is sent with the same key
 const sendOnce = <T>(path: string, key: string, body: object) =>
-  send<T>('POST', path, body, { [IDEMPOTENCY_HEADER]: key });
+  send<T>('POST', path, body, { headers: { [IDEMPOTENCY_HEADER]: key } });
 
 // Every API call lives here, so a page never builds a URL itself
 export const api = {
   health: () => request<HealthReport>('/health'),
   appConfig: () => request<AppConfig>('/app-config'),
 
-  login: (email: string, password: string) => send<LoginResult>('POST', '/auth/login', { email, password }),
+  login: (email: string, password: string) =>
+    send<LoginResult>('POST', '/auth/login', { email, password }, { signal: AbortSignal.timeout(LOGIN_TIMEOUT_MS) }),
   me: () => request<User>('/auth/me'),
 
   listOutlets: (query: ListQuery) => request<Paged<Outlet>>(`/outlets${queryOf(query)}`),

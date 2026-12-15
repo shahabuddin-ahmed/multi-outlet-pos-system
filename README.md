@@ -15,8 +15,9 @@ and kitchen display).
 Sign in with one of the demo account buttons, then follow the [demo walkthrough](#demo-walkthrough). The accounts are
 listed under [Demo data](#demo-data).
 
--   **First visit:** the API runs on a free plan that sleeps after 15 minutes without visitors. A sign-in may answer
-    "Could not reach the POS API." while it wakes up: wait about a minute and sign in again.
+-   **First visit:** the API runs on a free plan that sleeps after 15 minutes without visitors. Sign-in can take about
+    a minute while the API wakes up. If it still fails, open the API health check above and try again once it reports
+    the service is healthy.
 -   **Shared data:** all visitors use the same demo data, so amounts can differ. If SKU `DR-100` already exists, use
     another SKU in the walkthrough.
 
