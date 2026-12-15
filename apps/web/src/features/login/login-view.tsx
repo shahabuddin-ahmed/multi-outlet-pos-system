@@ -131,6 +131,11 @@ export function LoginView() {
             <Button type="submit" loading={busy}>
               {busy ? 'Signing in…' : 'Sign in'}
             </Button>
+            {busy && DEMO_PASSWORD && (
+              <p role="status" className="text-sm text-muted-foreground">
+                The demo server may take about a minute to wake up.
+              </p>
+            )}
           </form>
           {DEMO_PASSWORD && <DemoAccounts disabled={busy} onPick={(demo) => void enter(demo, DEMO_PASSWORD)} />}
         </CardContent>
